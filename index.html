@@ -1,0 +1,64 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Legal Workspace</title>
+<style>
+body{font:14px system-ui;margin:0;background:#f4f5f9;color:#1c2033}header{background:#1f2a5c;color:#fff;padding:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;padding:12px}@media(max-width:800px){main{grid-template-columns:1fr}}
+section{background:#fff;border-radius:10px;padding:12px;margin-bottom:12px;box-shadow:0 1px 3px #0002}textarea{width:100%;box-sizing:border-box;font:inherit;border:1px solid #ccd;border-radius:6px;padding:8px}
+button,select,input{font:inherit;padding:6px 10px;margin:2px;border-radius:6px;border:1px solid #bbc}.bad{background:#ffe8e8;padding:8px;border-radius:6px}
+</style>
+<header><b>⚖ Legal Workspace</b><span id="top"></span><span id="status"></span><span id="online"></span></header>
+<main><div><section id="nav"></section><section id="doc"></section></div><div><section id="review"></section><section id="ai"></section><section id="com"></section><section id="files"></section></div></main>
+<script>
+let T,S,busy=false,docId;const $=i=>document.getElementById(i);
+const el=(tag,text,click)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(click)e.onclick=()=>Promise.resolve(click()).catch(x=>alert(x.message));return e};
+const fill=(id,...n)=>$(id).replaceChildren(...n);
+async function api(url,body,method){const r=await fetch(url,{method:method||(body?'POST':'GET'),headers:{'Content-Type':'application/json',Authorization:'Bearer '+T},body:body&&JSON.stringify(body)});
+ const j=await r.json().catch(()=>({}));if(!r.ok){const d=j.detail,e=Error(d?.message||d||'Error');e.status=r.status;throw e}return j}
+function login(){const s=el('select');['maya@mehtarao','arjun@mehtarao','nisha@mehtarao','kabir@reviewer','leena@iyermenon'].forEach(x=>s.append(el('option',x+'.example')));
+ const p=el('input');p.type='password';p.value='demo123';
+ fill('nav',el('h3','Sign in'),s,p,el('button','Login',async()=>{T=(await api('/login',{email:s.value,password:p.value})).token;$('top').textContent=s.value;home()}))}
+async function home(){const cases=await api('/cases'),n=[el('h3','Your cases')];
+ for(const c of cases){n.push(el('b',c.matter+' ('+c.role+') '));
+  for(const d of c.documents)n.push(el('button','Open '+d.title,()=>openDoc(d.id,c)));
+  n.push(el('button','Files',()=>files(c)));if(c.role==='partner'&&c.matter==='A-ACQ-001')n.push(el('button','Remove Nisha',()=>api(`/cases/${c.matter}/members/A-EDITOR-2`,null,'DELETE')));n.push(el('br'))}
+ fill('nav',...n)}
+function files(c){fill('files',el('h3','Source files'),...c.files.map(f=>el('button',f.name,async()=>{const r=await fetch('/files/'+f.id,{headers:{Authorization:'Bearer '+T}});if(!r.ok)throw Error('Not available');
+ const a=el('a');a.href=URL.createObjectURL(await r.blob());a.download=f.name;a.click()})))}
+async function openDoc(id,c){if(S&&dirty())throw Error('Save or resolve your text first');docId=id;files(c);const b=await api(`/docs/${id}/branches`);await openBranch((b.find(x=>x.name==='main')||b[0]).id);listReviews()}
+async function openBranch(id){if(S&&dirty())throw Error('Save or resolve your text first');const b=await api('/branches/'+id);
+ S={id,head:b.head,base:b.clauses,mine:structuredClone(b.clauses),conf:{},pending:null,com:''};fill('ai');render()}
+const map=a=>Object.fromEntries(a.map(x=>[x.id,x.text]));
+const dirty=()=>JSON.stringify(S.base)!==JSON.stringify(S.mine);
+async function render(){const bs=await api(`/docs/${docId}/branches`),sel=el('select');bs.forEach(b=>{const o=el('option',b.name);o.value=b.id;sel.append(o)});sel.value=S.id;sel.onchange=()=>openBranch(sel.value).catch(x=>{alert(x.message);sel.value=S.id});
+ const n=[el('b','Branch: '),sel,el('button','New branch',async()=>{const name=prompt('Branch name');if(name){await openBranch((await api(`/docs/${docId}/branches`,{name,from_version:S.head})).id)}}),
+  el('button','Request review → main',async()=>{const main=bs.find(b=>b.name==='main');await preview((await api('/reviews',{src:S.id,dst:main.id})).id)})];
+ for(const c of S.mine){const t=el('textarea');t.value=c.text;t.rows=Math.max(2,Math.ceil(c.text.length/80));t.dataset.id=c.id;t.oninput=()=>{c.text=t.value;$('status').textContent='● Unsaved'};n.push(t);
+  if(c.id in S.conf){const d=el('div','Someone else wrote: '+(S.conf[c.id]??'(deleted)'));d.className='bad';
+   d.append(el('button','Keep mine',()=>{delete S.conf[c.id];render()}),el('button','Use theirs',()=>{if(S.conf[c.id]==null)S.mine=S.mine.filter(x=>x!==c);else c.text=S.conf[c.id];delete S.conf[c.id];render()}));n.push(d)}
+  paraTools(n,c);n.push(el('button','💬 Comment',async()=>{const text=prompt('Comment');if(text)await api(`/branches/${S.id}/comments`,{clause:c.id,text,quote:t.value.slice(t.selectionStart,t.selectionEnd)})}),
+   el('button','✨ AI rewrite selection',async()=>{const selection=t.value.slice(t.selectionStart,t.selectionEnd);if(!selection||dirty())throw Error('Wait for Saved, then select text');aiShow(await api(`/branches/${S.id}/ai`,{clause:c.id,selection,instruction:'Make clearer'}),selection)}))}
+ const f=document.activeElement,key=f?.dataset?.id,pos=f?.selectionStart;fill('doc',...n);if(key){const t=document.querySelector(`textarea[data-id="${key}"]`);t?.focus();t?.setSelectionRange(pos,pos)}}
+async function pull(){const b=await api('/branches/'+S.id),B=map(S.base),M=map(S.mine),R=map(b.clauses),out=[];
+ for(const x of b.clauses){const m=M[x.id];if(m===undefined){if(B[x.id]===undefined)out.push({...x});else if(B[x.id]!==x.text){out.push({...x});}continue}
+  if(m===B[x.id])out.push({...x});else{out.push({...x,text:m});if(x.text!==B[x.id]&&x.text!==m)S.conf[x.id]=x.text}}
+ for(const x of S.mine)if(!(x.id in R)&&x.text!==B[x.id]){out.push(x);if(x.id in B)S.conf[x.id]=null}
+ S.base=b.clauses;S.mine=out;S.head=b.head;await render()}
+async function save(){if(Object.keys(S.conf).length||(!S.pending&&!dirty()))return;
+ S.pending??={base:S.head,op_id:crypto.randomUUID(),clauses:structuredClone(S.mine)};$('status').textContent='⏳ Saving';
+ try{const r=await api(`/branches/${S.id}/save`,S.pending);S.base=S.pending.clauses;S.head=r.saved;S.pending=null}
+ catch(e){if(e.status!==409)throw e;S.pending=null;await pull()}}
+async function tick(){if(!S||busy)return;busy=true;try{if(S.pending)await save();const l=await api(`/branches/${S.id}/live`);if(l.head!==S.head)await pull();await save();
+  $('online').textContent='Online: '+l.online.join(', ');$('status').textContent=Object.keys(S.conf).length?'⚠ Conflict: choose':dirty()?'● Unsaved':'✔ Saved';showComments(l.comments)}
+ catch(e){if([401,403,404].includes(e.status)){$('status').textContent=(dirty()?'⛔ Your unsent text was NOT saved. ':'⛔ ')+e.message;document.querySelectorAll('textarea').forEach(t=>t.readOnly=true);if(e.status!==403)S=null}
+  else $('status').textContent='📴 Offline / not saved'}busy=false}
+function showComments(list){const k=JSON.stringify(list);if(k===S.com)return;S.com=k;fill('com',el('h3','Comments'),...list.map(c=>{const d=el('p',`${c.name}: ${c.text} ${c.resolved?'(resolved)':''}${c.located?'':' ⚠ location unresolved'} — on “${c.quote.slice(0,60)}”`);d.append(el('button',c.resolved?'Reopen':'Resolve',()=>api(`/comments/${c.id}/toggle`,{})));return d}))}
+async function listReviews(){const r=await api(`/docs/${docId}/reviews`);fill('review',el('h3','Reviews'),...r.map(x=>el('button',`${x.source} → ${x.target}: ${x.state}`,()=>preview(x.id))))}
+async function preview(id,resolutions={}){const p=await api(`/reviews/${id}/preview`,{resolutions}),n=[el('h3','Merge preview ('+p.state+')')];
+ for(const c of p.conflicts){const d=el('div',`Conflict ${c.clause}`);d.className='bad';for(const side of ['source','target']){const v=c.clause==='_order'?side:c[side];d.append(el('p',side+': '+v),el('button','Choose '+side,()=>{const reason=prompt('Reason');if(reason&&v!=null)return preview(id,{[c.clause]:{text:v,reason}})}))}n.push(d)}
+ p.merged.forEach(c=>n.push(el('p',c.text)));
+ for(const [label,a] of [['Approve (partner)','approve'],['Request changes','changes'],['Merge','merge']])n.push(el('button',label,async()=>{const r=await api(`/reviews/${id}/${a}`,{hash:p.hash});alert(r.state);a==='approve'?await preview(id):await listReviews()}));
+ fill('review',...n,el('button','Back',listReviews))}
+function aiShow(a,old){const go=(label,act,body={})=>el('button',label,async()=>{const r=await api(`/ai/${a.id}/${act}`,body);if(r.ignored)return alert(r.ignored);aiShow({...a,...r},old)});
+ fill('ai',el('h3','AI (demo): '+a.state),el('p','Old: '+old),el('p','Proposed: '+(a.proposed||'—')),go('Start','start'),go('Deliver reply','run',{attempt:a.attempt}),go('Fail','fail',{attempt:a.attempt}),go('Cancel','cancel'),go('Retry','retry'),go('Accept','accept'),go('Reject','reject'))}
+login();setInterval(tick,1500);
+</script>
+<script src="/extra.js"></script>
